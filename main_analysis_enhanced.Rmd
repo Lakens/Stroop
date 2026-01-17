@@ -1,0 +1,133 @@
+---
+title: "Stroop Pipeline"
+author: "Aidan Halley"
+date: ""
+output: html_document
+---
+
+```{r global_options, echo=FALSE, warning=FALSE, message=FALSE, include=FALSE} 
+# Hide this setup chunk from the knitted output.
+knitr::opts_chunk$set(echo=FALSE, warning=FALSE, message=FALSE, include=TRUE) # Set default display behavior for all subsequent code chunks.
+```
+
+#Introduction
+
+Here, we analyze a simple dataset of a Stroop experiment. Students in an introduction to psychology course completed an online Stroop task (http://faculty.washington.edu/chudler/java/ready.html) and named the colors in congruent trials (e.g., the word 'red' written in a red font) and in incongruent trials (e.g., the word 'red' written in a green font). The time they took to name all words was self-reported in seconds (e.g., 21.3 seconds) for both the congruent and incongruent blocks. In this analysis, we are interested in examining whether there is a Stroop effect. 
+
+```{r}
+# Load the locally saved Stroop dataset for analysis (values are separated by spaces).
+stroop_data <- read.csv("stroop.csv", sep = " ", header = TRUE)
+
+```
+
+#Plotting the data
+
+When we plot the rection times, we can visually see that there are no extreme outliers. It is also clear that response times are generally faster for the congruent trials, compared to the incongruent trials. 
+
+```{r, fig.width=4, fig.heigth=4, dpi=150}
+#Set the size and resolution of the figure.
+
+# Ensuring ggplot2 is available and loaded.
+if(!require(ggplot2)){install.packages('ggplot2')}
+library(ggplot2)
+
+# Main scatterplot
+ggplot(stroop_data, aes(x=Congruent, y=Incongruent)) + # Map data columns to plot axes.
+  geom_point(alpha = 0.35) + #Plot + making data points transparent.
+  theme_bw(base_size=14) + #Black and white theme.
+  geom_smooth(method='lm',formula=y~x, color='black') + #Add a fitted linear regression line.
+  coord_fixed() +  #Using equal scaling on each axis.
+  ylab("Incongruent")  + xlab("Congruent") + #Labelling the axis.
+  theme(plot.margin= unit(c(0, 0, 0.5, 0.5), "lines"))  # Adding extra space around the plot so axis labels are fully visible and not clipped.
+  
+
+```
+
+```{r}
+#Perform the dependent t-test. Store results a ttest_result.
+
+ttest_result <- t.test(stroop_data$Incongruent, 
+                       stroop_data$Congruent, 
+                       alternative = "two.sided", #Non-directional.
+                       paired = TRUE,  #Paired-sample test comparing the same participants across two conditions.
+                       conf.level = 0.95) #Use 95% CI.
+
+N <- length(stroop_data$Congruent) #Number of participants
+diff <- stroop_data$Incongruent - stroop_data$Congruent #Each within-participant difference in seconds between both tests.
+s_av <- sqrt((sd(stroop_data$Congruent)^2 + sd(stroop_data$Incongruent)^2) / 2) #standardized average within-participant difference between. both tests
+d_av <- mean(diff) / s_av #Getting Cohens d (effect size)
+d_unb <- (1 - (3 / (4 * (N - 1) - 1))) * d_av # Convert Cohen’s d to Hedges’ g using a small-sample bias correction.
+
+## Ensuring MBESS is available and loaded.
+if(!require(MBESS)){install.packages('MBESS')}
+library(MBESS)
+
+#Calculate the non-central t-values.
+nct_limits <- conf.limits.nct(t.value = ttest_result$statistic, #Using results from t test
+                              df=N-1, #Degree of freedom for paired t-test
+                              conf.level = 0.95) #95% CI.
+#95% CI values for the effect size
+ci_l_d_av <- nct_limits$Lower.Limit*sd(diff)/(s_av*sqrt(N)) #Lower bound
+ci_u_d_av <- nct_limits$Upper.Limit*sd(diff)/(s_av*sqrt(N)) #Upper bound
+
+```
+
+#Results
+
+The mean reaction time (in seconds) of participants in the Congruent condition (*M* = `r round(mean(stroop_data$Congruent), digits = 2)`, *SD* = `r round(sd(stroop_data$Congruent), digits = 2)`)  was lower than the mean of participants in the Incongruent condition (*M* = `r round(mean(stroop_data$Incongruent), digits = 2)`, *SD* = `r round(sd(stroop_data$Incongruent), digits = 2)`, *r* = `r round(cor(stroop_data$Congruent, stroop_data$Incongruent), digits = 2)`). An independent *t*-test indicated we could reject the null-hypothesis, based on an alpha of 0.05, *t*(`r round(ttest_result$parameter, digits=2)`) = `r round(ttest_result$statistic, digits=2)`, *p* `r ifelse(ttest_result$p.value > 0.001," = ", " < ")` `r ifelse(ttest_result$p.value > 0.001, formatC(round(ttest_result$p.value, digits=3), digits=3, format="f"), "0.001")`. As we can expect from the Stroop effect, the standardized effect size is very large, Hedges' *g~av~* = `r round(d_unb, digits=2)`, 95% CI [`r round(ci_l_d_av, digits=2)`;`r round(ci_u_d_av, digits=2)`]. 
+
+
+
+
+```{r, echo=FALSE, fig.width=4, fig.heigth=4, dpi=150}
+#Set the size and resolution of the figure.
+
+#######################################################################
+#######################################################################
+########### Calculate CI for within and between #######################
+################ Scripts from Baguley, 2012 ###########################
+#######################################################################
+#######################################################################
+ 
+#cousineau-morey within-subject CIs with 95% CI.“How consistent is the difference across people?”
+cm.ci <- function(data.frame, conf.level = 0.95, difference = TRUE) {
+  k = ncol(data.frame) #Number of conditions (1 = congruent, 2 = incongruent)
+  # 1) # Adjust for extra variability introduced by differencing values (True)
+  if (difference == TRUE) 
+    diff.factor = 2^0.5/2 
+  else diff.factor = 1 
+  n <- nrow(data.frame) #Number of participants (rows)
+  # 2) Getting Baseline
+  df.stack <- stack(data.frame) #Put all values in list 
+  index <- rep(1:n, k) #Keeps track of where each value came from
+  p.means <- tapply(df.stack$values, index, mean) #calculating "baseline"; Participant difference from average
+  # 3) #Removes between-subject differences 
+  norm.df <- data.frame - p.means + (sum(data.frame)/(n * k)) 
+  # 4) For each column: compute t-stat and mean
+  t.mat <- matrix(, k, 1) #Getting within group mean
+  mean.mat <- matrix(, k, 1) #Getting t statistic (High/low precision indicator)
+  for (i in 1:k) t.mat[i, ] <- t.test(norm.df[i])$statistic[1] #Compute the mean for Congruent, then for Incongruent
+  for (i in 1:k) mean.mat[i, ] <- colMeans(norm.df[i]) #Compute the t-statistic for Congruent, then for Incongruent
+  # 5) Morey correction factor
+  c.factor <- (k/(k - 1))^0.5
+  # 6) Margin of error (MOE) for each column
+  moe.mat <- mean.mat/t.mat * qt(1 - (1 - conf.level)/2, n - 1) * c.factor * 
+    diff.factor # SE(mean/t) × t-critical × within-subject correction factors
+  # 7) Build the CI matrix (CI = Mean +- MOE)
+  ci.mat <- matrix(, k, 2) # Creating empty matrix to store CI
+  dimnames(ci.mat) <- list(names(data.frame), c("lower", "upper")) #CI Labels
+  for (i in 1:k) { #Loop for both congruent, then incongruent
+    ci.mat[i, 1] <- mean.mat[i] - moe.mat[i] # Compute the lower confidence interval bound (mean minus margin of error)
+    ci.mat[i, 2] <- mean.mat[i] + moe.mat[i] # Compute the higher confidence interval bound (mean plus margin of error)
+  }
+  ci.mat #Stored within-subject CI matrix
+}
+
+#cousineau-morey between-subject CIs with 95% CI. “How precise is the mean for this group?”
+bs.ci <- function(data.frame, conf.level = 0.95, difference = FALSE) {
+  k = ncol(data.frame) #Number of conditions (1 = congruent, 2 = incongruent)
+  n <- nrow(data.frame) #Number of participants (rows)
+  df.stack <- stack(data.frame) #Put all values in list
+  group.means <- colMeans(data.frame, na.rm = TRUE) # Compute the mean reaction time for each condition
+  if (difference == TRUE) #Is false
+    ci.mat <- (confi
